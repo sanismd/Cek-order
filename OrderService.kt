@@ -19,23 +19,64 @@ class OrderService : AccessibilityService() {
     private val h = Handler(Looper.getMainLooper())
     private var last = ""
     private var lastT = 0L
-    private val pk = listOf("grab", "gojek", "gopartner", "shopee", "goto")
+    private var lastScan = 0L
+    private var lastRaw = 0L
+    private val recent = ArrayList<String>()
+
+    companion object { var inst: OrderService? = null }
+    override fun onServiceConnected() { inst = this }
+    override fun onDestroy() { inst = null; super.onDestroy() }
+
+    private fun noteRecent(p: String) {
+        if (p == "com.cekorder" || p == "com.android.systemui") return
+        if (recent.firstOrNull() == p) return
+        recent.remove(p); recent.add(0, p)
+        if (recent.size > 8) recent.removeAt(8)
+        Core.prefs(this).edit().putString("recent", recent.joinToString("\n")).apply()
+    }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         val p = e.packageName?.toString() ?: return
-        if (pk.none { p.contains(it) }) return
-        val root = rootInActiveWindow ?: return
-        val sb = StringBuilder()
-        collect(root, sb, 0)
-        val t = sb.toString()
-        val o = Core.parse(t) ?: return
-        val sig = "${o.inc}|${o.jem}|${o.ant}"
+        noteRecent(p)
+        if (!Core.isDriver(this, p)) return
         val now = System.currentTimeMillis()
+        val notif = e.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+        if (!notif && now - lastScan < 250) return
+        lastScan = now
+        val sb = StringBuilder()
+        e.text?.forEach { sb.append(it).append(' ') }
+        e.source?.let {
+            var n = it
+            while (true) { val up = n.parent ?: break; n = up }
+            collect(n, sb, 0)
+        }
+        var t = sb.toString()
+        var o = Core.parse(t)
+        if (o == null) {
+            val w = StringBuilder()
+            try {
+                windows.forEach { win ->
+                    val r = win.root
+                    if (r != null && Core.isDriver(this, r.packageName?.toString() ?: "")) collect(r, w, 0)
+                }
+            } catch (ex: Exception) {}
+            if (w.isNotEmpty()) t = w.toString()
+            o = Core.parse(t)
+        }
+        val order = o
+        if (order == null) {
+            if (now - lastRaw > 2000 && t.isNotBlank()) {
+                lastRaw = now
+                Core.prefs(this).edit().putString("raw", "[$p] [TIDAK TERBACA] " + t.take(1200)).apply()
+            }
+            return
+        }
+        val sig = "${order.inc}|${order.jem}|${order.ant}"
         if (sig == last && now - lastT < 15000) return
         last = sig; lastT = now
-        val r = Core.eval(this, o)
+        val r = Core.eval(this, order)
         val time = SimpleDateFormat("HH:mm", Locale.US).format(Date())
-        Core.log(this, t, "$time ${r.label} Rp${Core.rp(o.inc)} ${o.jem + o.ant}km bersih Rp${Core.rp(r.net)}")
+        Core.log(this, "[$p] $t", "$time ${r.label} Rp${Core.rp(order.inc)} ${"%.1f".format(Locale.US, order.jem + order.ant)}km bersih Rp${Core.rp(r.net)}")
         show(r)
     }
 
@@ -46,7 +87,7 @@ class OrderService : AccessibilityService() {
         for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, sb, d + 1) }
     }
 
-    private fun show(r: Core.Result) {
+    fun show(r: Core.Result) {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         view?.let { try { wm.removeView(it) } catch (ex: Exception) {} }
         val bg = when (r.label) { "EMAS" -> 0xFFF5C518.toInt(); "BAGUS" -> 0xFF2ECC71.toInt(); else -> 0xFFE74C3C.toInt() }
@@ -63,8 +104,8 @@ class OrderService : AccessibilityService() {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT)
-        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        lp.y = 160
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        lp.y = 380
         wm.addView(tv, lp)
         view = tv
         h.removeCallbacksAndMessages(null)

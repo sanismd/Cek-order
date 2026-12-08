@@ -6,7 +6,10 @@ object Core {
     val defaults = linkedMapOf("bbm" to 10000f, "kmpl" to 40f, "servis" to 150f, "komisi" to 0f, "emas" to 2500f, "bagus" to 1500f)
     data class Order(val inc: Double, val jem: Double, val ant: Double)
     data class Result(val label: String, val net: Double, val npk: Double)
+    const val DEF_PKGS = "com.shopee.foody.driver,com.grabtaxi.driver2,com.gojek.partner"
     fun prefs(c: Context) = c.getSharedPreferences("cfg", 0)
+    fun pkgs(c: Context): String = prefs(c).getString("pkgs2", DEF_PKGS)!!
+    fun isDriver(c: Context, p: String) = pkgs(c).split(",").map { it.trim() }.filter { it.isNotEmpty() }.any { p.startsWith(it) }
     fun get(c: Context, k: String) = prefs(c).getFloat(k, defaults[k]!!)
     private val rpRe = Regex("""Rp\s?([\d.]{3,})""")
     private val kmRe = Regex("""(\d+(?:[.,]\d+)?)\s?km""", RegexOption.IGNORE_CASE)
